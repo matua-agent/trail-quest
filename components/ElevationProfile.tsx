@@ -1,111 +1,87 @@
-'use client';
+"use client"
+
+interface Point {
+  lat: number
+  lng: number
+  ele: number
+}
 
 interface Props {
-  gpxData: string;
+  gpxPoints: Point[]
 }
 
-function parseElevations(gpxData: string): { distance: number; elevation: number }[] {
-  try {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(gpxData, 'text/xml');
-    const trkpts = doc.querySelectorAll('trkpt');
-    const points: { distance: number; elevation: number }[] = [];
-    let cumDistance = 0;
-    let prevLat: number | null = null;
-    let prevLon: number | null = null;
+export default function ElevationProfile({ gpxPoints }: Props) {
+  if (!gpxPoints || gpxPoints.length < 2) return null
 
-    trkpts.forEach((pt, i) => {
-      const lat = parseFloat(pt.getAttribute('lat') || '0');
-      const lon = parseFloat(pt.getAttribute('lon') || '0');
-      const eleEl = pt.querySelector('ele');
-      const ele = eleEl ? parseFloat(eleEl.textContent || '0') : 0;
+  const width = 800
+  const height = 150
+  const padL = 48
+  const padR = 16
+  const padT = 24
+  const padB = 28
 
-      if (prevLat !== null && prevLon !== null) {
-        const dlat = (lat - prevLat) * 111000;
-        const dlon = (lon - prevLon) * 111000 * Math.cos(lat * Math.PI / 180);
-        cumDistance += Math.sqrt(dlat * dlat + dlon * dlon) / 1000;
-      }
+  const eles = gpxPoints.map((p) => p.ele)
+  const minEle = Math.min(...eles)
+  const maxEle = Math.max(...eles)
+  const eleRange = maxEle - minEle || 1
 
-      if (i % 5 === 0) {
-        points.push({ distance: cumDistance, elevation: ele });
-      }
+  const plotW = width - padL - padR
+  const plotH = height - padT - padB
 
-      prevLat = lat;
-      prevLon = lon;
-    });
+  const toX = (i: number) => padL + (i / (gpxPoints.length - 1)) * plotW
+  const toY = (ele: number) => padT + plotH - ((ele - minEle) / eleRange) * plotH
 
-    return points;
-  } catch {
-    return [];
-  }
-}
+  const linePath = gpxPoints
+    .map((p, i) => `${i === 0 ? "M" : "L"} ${toX(i).toFixed(1)} ${toY(p.ele).toFixed(1)}`)
+    .join(" ")
 
-export default function ElevationProfile({ gpxData }: Props) {
-  const points = parseElevations(gpxData);
+  const fillPath =
+    linePath +
+    ` L ${toX(gpxPoints.length - 1).toFixed(1)} ${(padT + plotH).toFixed(1)} L ${padL} ${(padT + plotH).toFixed(1)} Z`
 
-  if (points.length === 0) {
-    return <div className="text-gray-400 text-sm">No elevation data available</div>;
-  }
-
-  const width = 600;
-  const height = 150;
-  const padding = { top: 10, right: 20, bottom: 30, left: 50 };
-  const chartWidth = width - padding.left - padding.right;
-  const chartHeight = height - padding.top - padding.bottom;
-
-  const maxDist = points[points.length - 1].distance;
-  const minEle = Math.min(...points.map(p => p.elevation));
-  const maxEle = Math.max(...points.map(p => p.elevation));
-  const eleRange = maxEle - minEle || 1;
-
-  const toX = (dist: number) => (dist / maxDist) * chartWidth;
-  const toY = (ele: number) => chartHeight - ((ele - minEle) / eleRange) * chartHeight;
-
-  const pathData = points
-    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${toX(p.distance)} ${toY(p.elevation)}`)
-    .join(' ');
-
-  const areaData = `${pathData} L ${toX(maxDist)} ${chartHeight} L 0 ${chartHeight} Z`;
+  const peakIdx = eles.indexOf(maxEle)
+  const peakX = toX(peakIdx)
+  const peakY = toY(maxEle)
 
   return (
-    <div className="overflow-x-auto">
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="w-full"
-        style={{ minWidth: '300px' }}
-      >
-        <g transform={`translate(${padding.left}, ${padding.top})`}>
-          {/* Area fill */}
-          <path d={areaData} fill="#10b981" fillOpacity="0.2" />
-          {/* Line */}
-          <path d={pathData} fill="none" stroke="#10b981" strokeWidth="2" />
+    <div className="bg-gray-800 rounded-xl p-4">
+      <h3 className="text-white font-medium mb-2 text-sm">Elevation Profile</h3>
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full" style={{ height: 150 }}>
+        <defs>
+          <linearGradient id="eleGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#10b981" stopOpacity="0.6" />
+            <stop offset="100%" stopColor="#10b981" stopOpacity="0.05" />
+          </linearGradient>
+        </defs>
 
-          {/* Y axis labels */}
-          {[0, 0.5, 1].map(frac => {
-            const ele = minEle + frac * eleRange;
-            const y = chartHeight - frac * chartHeight;
-            return (
-              <g key={frac}>
-                <line x1="-5" y1={y} x2={chartWidth} y2={y} stroke="#374151" strokeWidth="1" strokeDasharray="4" />
-                <text x="-8" y={y + 4} textAnchor="end" fill="#9ca3af" fontSize="10">
-                  {Math.round(ele)}m
-                </text>
-              </g>
-            );
-          })}
-
-          {/* X axis labels */}
-          {[0, 0.25, 0.5, 0.75, 1].map(frac => {
-            const dist = frac * maxDist;
-            const x = toX(dist);
-            return (
-              <text key={frac} x={x} y={chartHeight + 20} textAnchor="middle" fill="#9ca3af" fontSize="10">
-                {dist.toFixed(1)}km
+        {[0, 0.5, 1].map((f) => {
+          const y = padT + f * plotH
+          const eleVal = maxEle - f * eleRange
+          return (
+            <g key={f}>
+              <line x1={padL} y1={y} x2={padL + plotW} y2={y} stroke="#374151" strokeWidth="1" />
+              <text x={padL - 4} y={y + 4} textAnchor="end" fill="#9ca3af" fontSize="10">
+                {Math.round(eleVal)}m
               </text>
-            );
-          })}
-        </g>
+            </g>
+          )
+        })}
+
+        <path d={fillPath} fill="url(#eleGrad)" />
+        <path d={linePath} fill="none" stroke="#10b981" strokeWidth="2" />
+
+        <circle cx={peakX} cy={peakY} r="4" fill="#10b981" />
+        <text x={peakX} y={peakY - 8} textAnchor="middle" fill="#10b981" fontSize="10" fontWeight="bold">
+          {Math.round(maxEle)}m
+        </text>
+
+        <text x={padL} y={padT + plotH + 18} fill="#9ca3af" fontSize="10">
+          {Math.round(eles[0])}m
+        </text>
+        <text x={padL + plotW} y={padT + plotH + 18} textAnchor="end" fill="#9ca3af" fontSize="10">
+          {Math.round(eles[eles.length - 1])}m
+        </text>
       </svg>
     </div>
-  );
+  )
 }

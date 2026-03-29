@@ -1,90 +1,130 @@
-'use client';
+"use client"
 
-import { useState } from 'react';
-import { Trail } from '@/types/trail';
+import { useState } from "react"
+import { Trail, Difficulty, Status } from "@/lib/types"
+import { saveTrail } from "@/lib/storage"
 
-interface Props {
-  onClose: () => void;
-  onAdd: (trail: Trail) => void;
+interface ParsedData {
+  name?: string
+  location_name?: string
+  latitude?: number
+  longitude?: number
+  distance_km?: number
+  elevation_gain_m?: number
+  difficulty?: Difficulty
+  description?: string
+  country?: string
+  region?: string
+  best_season?: string
 }
 
-export default function AddTrailModal({ onClose, onAdd }: Props) {
-  const [url, setUrl] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [parsedTrail, setParsedTrail] = useState<Partial<Trail> | null>(null);
-  const [searchingGpx, setSearchingGpx] = useState(false);
+interface EditableTrail {
+  name: string
+  locationName: string
+  latitude: number
+  longitude: number
+  distanceKm: number
+  elevationGainM: number
+  difficulty: Difficulty
+  description: string
+  country: string
+  region: string
+  bestSeason: string
+}
+
+interface Props {
+  onClose: () => void
+  onSaved: () => void
+}
+
+export default function AddTrailModal({ onClose, onSaved }: Props) {
+  const [url, setUrl] = useState("")
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState("")
+  const [gpxData, setGpxData] = useState<string | undefined>()
+  const [editable, setEditable] = useState<EditableTrail | null>(null)
 
   const parseUrl = async () => {
-    if (!url.trim()) return;
-    setLoading(true);
-    setError('');
+    if (!url.trim()) return
+    setLoading(true)
+    setError("")
+    setEditable(null)
+    setGpxData(undefined)
 
     try {
-      const res = await fetch('/api/parse-trail', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetch("/api/parse-trail", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url }),
-      });
+      })
+      if (!res.ok) throw new Error("Failed to parse")
+      const data: ParsedData = await res.json()
 
-      if (!res.ok) throw new Error('Failed to parse trail');
-      const data = await res.json();
-      setParsedTrail(data);
+      const fields: EditableTrail = {
+        name: data.name || "",
+        locationName: data.location_name || "",
+        latitude: data.latitude || 0,
+        longitude: data.longitude || 0,
+        distanceKm: data.distance_km || 0,
+        elevationGainM: data.elevation_gain_m || 0,
+        difficulty: data.difficulty || "Moderate",
+        description: data.description || "",
+        country: data.country || "",
+        region: data.region || "",
+        bestSeason: data.best_season || "",
+      }
+      setEditable(fields)
 
-      // Search for GPX
+      // Try to fetch GPX
       if (data.name) {
-        setSearchingGpx(true);
         try {
-          const gpxRes = await fetch(`/api/search-gpx?name=${encodeURIComponent(data.name)}`);
-          const gpxData = await gpxRes.json();
-          if (gpxData.gpx) {
-            setParsedTrail(prev => ({ ...prev, gpx_data: gpxData.gpx }));
-          }
-        } catch (e) {
+          const gpxRes = await fetch(`/api/search-gpx?name=${encodeURIComponent(data.name)}`)
+          const gpxJson = await gpxRes.json()
+          if (gpxJson.gpxData) setGpxData(gpxJson.gpxData)
+        } catch {
           // GPX not found, that's ok
-        } finally {
-          setSearchingGpx(false);
         }
       }
-    } catch (err) {
-      setError('Failed to parse trail URL. Please try again or add manually.');
+    } catch {
+      setError("Failed to parse trail URL. Please try again.")
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
+  }
 
-  const handleAdd = () => {
-    if (!parsedTrail) return;
-
+  const handleSave = () => {
+    if (!editable) return
     const trail: Trail = {
       id: Date.now().toString(),
-      name: parsedTrail.name || 'Unknown Trail',
-      location_name: parsedTrail.location_name || '',
-      latitude: parsedTrail.latitude || 0,
-      longitude: parsedTrail.longitude || 0,
-      distance_km: parsedTrail.distance_km || 0,
-      elevation_gain_m: parsedTrail.elevation_gain_m || 0,
-      difficulty: parsedTrail.difficulty || 'Moderate',
-      description: parsedTrail.description || '',
-      country: parsedTrail.country || '',
-      region: parsedTrail.region || '',
-      best_season: parsedTrail.best_season || '',
-      status: 'Want to Do',
-      date_added: new Date().toISOString(),
-      source_url: url,
-      gpx_data: parsedTrail.gpx_data,
-    };
-
-    onAdd(trail);
-  };
+      name: editable.name,
+      locationName: editable.locationName,
+      country: editable.country,
+      region: editable.region,
+      latitude: editable.latitude,
+      longitude: editable.longitude,
+      distanceKm: editable.distanceKm,
+      elevationGainM: editable.elevationGainM,
+      difficulty: editable.difficulty,
+      description: editable.description,
+      bestSeason: editable.bestSeason,
+      status: "Want to Do",
+      dateAdded: new Date().toISOString().split("T")[0],
+      notes: "",
+      gpxData,
+      sourceUrl: url,
+    }
+    saveTrail(trail)
+    onSaved()
+    onClose()
+  }
 
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-      <div className="bg-gray-800 rounded-2xl w-full max-w-lg border border-gray-700">
+      <div className="bg-gray-800 rounded-2xl w-full max-w-lg border border-gray-700 max-h-[90vh] overflow-y-auto">
         <div className="p-6">
           <div className="flex items-center justify-between mb-6">
             <h2 className="text-xl font-bold text-white">Add New Trail</h2>
-            <button onClick={onClose} className="text-gray-400 hover:text-white">✕</button>
+            <button onClick={onClose} className="text-gray-400 hover:text-white text-lg">✕</button>
           </div>
 
           <div className="mb-4">
@@ -93,17 +133,17 @@ export default function AddTrailModal({ onClose, onAdd }: Props) {
               <input
                 type="url"
                 value={url}
-                onChange={e => setUrl(e.target.value)}
+                onChange={(e) => setUrl(e.target.value)}
                 placeholder="Paste AllTrails, hiking project, or any trail URL..."
                 className="flex-1 bg-gray-700 text-white rounded-lg px-3 py-2 border border-gray-600 text-sm"
-                onKeyDown={e => e.key === 'Enter' && parseUrl()}
+                onKeyDown={(e) => e.key === "Enter" && parseUrl()}
               />
               <button
                 onClick={parseUrl}
                 disabled={loading || !url.trim()}
                 className="bg-emerald-600 hover:bg-emerald-500 disabled:bg-gray-600 text-white px-4 py-2 rounded-lg text-sm font-medium"
               >
-                {loading ? '...' : 'Parse'}
+                {loading ? "..." : "Parse Trail"}
               </button>
             </div>
           </div>
@@ -114,23 +154,67 @@ export default function AddTrailModal({ onClose, onAdd }: Props) {
             </div>
           )}
 
-          {searchingGpx && (
-            <div className="text-emerald-400 text-sm mb-4">🗺️ Searching for GPX route data...</div>
-          )}
-
-          {parsedTrail && (
-            <div className="bg-gray-700 rounded-xl p-4 mb-4">
-              <h3 className="font-semibold text-white mb-3">{parsedTrail.name}</h3>
-              <div className="grid grid-cols-2 gap-2 text-sm">
-                <div className="text-gray-400">Location: <span className="text-white">{parsedTrail.location_name}</span></div>
-                <div className="text-gray-400">Country: <span className="text-white">{parsedTrail.country}</span></div>
-                <div className="text-gray-400">Distance: <span className="text-white">{parsedTrail.distance_km} km</span></div>
-                <div className="text-gray-400">Elevation: <span className="text-white">{parsedTrail.elevation_gain_m}m</span></div>
-                <div className="text-gray-400">Difficulty: <span className="text-white">{parsedTrail.difficulty}</span></div>
-                <div className="text-gray-400">Season: <span className="text-white">{parsedTrail.best_season}</span></div>
+          {editable && (
+            <div className="bg-gray-700 rounded-xl p-4 mb-4 space-y-3">
+              <div>
+                <label className="text-xs text-gray-400 block mb-1">Name</label>
+                <input
+                  value={editable.name}
+                  onChange={(e) => setEditable({ ...editable, name: e.target.value })}
+                  className="w-full bg-gray-600 text-white rounded px-2 py-1 text-sm border border-gray-500"
+                />
               </div>
-              {parsedTrail.gpx_data && (
-                <div className="mt-2 text-emerald-400 text-xs">✓ GPX route found</div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs text-gray-400 block mb-1">Location</label>
+                  <input
+                    value={editable.locationName}
+                    onChange={(e) => setEditable({ ...editable, locationName: e.target.value })}
+                    className="w-full bg-gray-600 text-white rounded px-2 py-1 text-sm border border-gray-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 block mb-1">Country</label>
+                  <input
+                    value={editable.country}
+                    onChange={(e) => setEditable({ ...editable, country: e.target.value })}
+                    className="w-full bg-gray-600 text-white rounded px-2 py-1 text-sm border border-gray-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 block mb-1">Distance (km)</label>
+                  <input
+                    type="number"
+                    value={editable.distanceKm}
+                    onChange={(e) => setEditable({ ...editable, distanceKm: Number(e.target.value) })}
+                    className="w-full bg-gray-600 text-white rounded px-2 py-1 text-sm border border-gray-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 block mb-1">Elevation Gain (m)</label>
+                  <input
+                    type="number"
+                    value={editable.elevationGainM}
+                    onChange={(e) => setEditable({ ...editable, elevationGainM: Number(e.target.value) })}
+                    className="w-full bg-gray-600 text-white rounded px-2 py-1 text-sm border border-gray-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-xs text-gray-400 block mb-1">Difficulty</label>
+                <select
+                  value={editable.difficulty}
+                  onChange={(e) => setEditable({ ...editable, difficulty: e.target.value as Difficulty })}
+                  className="w-full bg-gray-600 text-white rounded px-2 py-1 text-sm border border-gray-500"
+                >
+                  <option>Easy</option>
+                  <option>Moderate</option>
+                  <option>Hard</option>
+                  <option>Expert</option>
+                </select>
+              </div>
+              {gpxData && (
+                <div className="text-emerald-400 text-xs">✓ GPX route data found</div>
               )}
             </div>
           )}
@@ -143,15 +227,15 @@ export default function AddTrailModal({ onClose, onAdd }: Props) {
               Cancel
             </button>
             <button
-              onClick={handleAdd}
-              disabled={!parsedTrail}
+              onClick={handleSave}
+              disabled={!editable}
               className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:bg-gray-600 text-white py-2 rounded-lg text-sm font-medium"
             >
-              Add Trail
+              Save Trail
             </button>
           </div>
         </div>
       </div>
     </div>
-  );
+  )
 }
